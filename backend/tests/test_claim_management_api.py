@@ -8,6 +8,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database.connection import Base, get_db
+from app.core.security import get_current_user
+from app.models.user import User
 from app.models.organization import Organization
 from app.models.claim import Claim
 from app.models.claim_audit import ClaimAuditEvent, ClaimStatusHistory
@@ -37,7 +39,25 @@ def client():
     app.dependency_overrides[get_db] = override_db
     with TestingSession() as db:
         db.add(Organization(id="ORG-T", name="Test Org", is_active=True))
+        db.flush()
+
+        test_user = User(
+            organization_id="ORG-T",
+            email="test-admin@example.com",
+            password_hash="test-only-not-a-real-password-hash",
+            role="organization_admin",
+            is_active=True,
+        )
+        db.add(test_user)
         db.commit()
+        db.refresh(test_user)
+        test_user_id = test_user.id
+
+    def override_current_user():
+        with TestingSession() as db:
+            return db.query(User).filter(User.id == test_user_id).one()
+
+    app.dependency_overrides[get_current_user] = override_current_user
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()

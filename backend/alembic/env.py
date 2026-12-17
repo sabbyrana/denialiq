@@ -14,7 +14,8 @@ from app.models.document_claim_link import DocumentClaimLink
 from app.models.evidence_validation import EvidenceValidation
 from app.models.investigation import Investigation
 from app.models.resolution import ResolutionPlan
-from app.models.appeal import Appeal, AppealEvidence
+from app.models.appeal import Appeal, AppealEvidence, AppealStatusHistory
+from app.models.claim_audit import ClaimStatusHistory, ClaimAuditEvent
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.organization_invitation import OrganizationInvitation

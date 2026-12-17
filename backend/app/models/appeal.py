@@ -60,6 +60,25 @@ class Appeal(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    follow_up_date: Mapped[datetime | None] = mapped_column(
+        Date, nullable=True
+    )
+    follow_up_by: Mapped[str | None] = mapped_column(
+        String(150), nullable=True
+    )
+    follow_up_note: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    payer_response: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    payer_response_by: Mapped[str | None] = mapped_column(
+        String(150), nullable=True
+    )
+    payer_response_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
@@ -86,6 +105,32 @@ class AppealEvidence(Base):
     verification_note: Mapped[str] = mapped_column(Text)
 
     verified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class AppealStatusHistory(Base):
+    __tablename__ = "appeal_status_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    appeal_id: Mapped[int] = mapped_column(
+        ForeignKey("appeals.id", ondelete="RESTRICT"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(
+        String(50), default="status_changed"
+    )
+    old_status: Mapped[str | None] = mapped_column(
+        String(50), nullable=True
+    )
+    new_status: Mapped[str | None] = mapped_column(
+        String(50), nullable=True
+    )
+    actor: Mapped[str | None] = mapped_column(
+        String(150), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc)
     )

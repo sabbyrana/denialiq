@@ -111,5 +111,5 @@ def test_appeal_draft_formats_confirmed_fact_dictionary():
     assert "APPEAL LETTER ? WORKING DRAFT" in draft
     assert "- claim_number: TEST-100" in draft
     assert "source page: 1" in draft
-    assert "verification: text_match" in draft
+    assert "Verification: text_match" in draft
     assert "NOT APPROVED FOR SUBMISSION" in draft

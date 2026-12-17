@@ -9,7 +9,7 @@ from app.database.connection import get_db
 from app.models.claim import Claim
 from app.models.investigation import Investigation
 from app.models.resolution import ResolutionPlan
-from app.models.appeal import Appeal, AppealEvidence
+from app.models.appeal import Appeal, AppealEvidence, AppealStatusHistory
 from app.services.appeal_service import generate_appeal_draft
 
 
@@ -45,6 +45,42 @@ class SubmissionRequest(BaseModel):
     submission_reference: str
 
 
+class FollowUpRequest(BaseModel):
+    follow_up_date: date
+    scheduled_by: str
+    note: str = ""
+
+
+class PayerResponseRequest(BaseModel):
+    response: str
+    recorded_by: str
+    response_date: datetime
+
+
+
+
+def _record_appeal_event(
+    db, appeal, event_type, old_status=None, new_status=None,
+    actor=None, note=None
+):
+    db.add(AppealStatusHistory(
+        appeal_id=appeal.id,
+        event_type=event_type,
+        old_status=old_status,
+        new_status=new_status,
+        actor=actor,
+        note=note,
+    ))
+
+
+def _is_overdue(appeal, today=None):
+    today = today or date.today()
+    terminal = {"rejected", "closed", "appeal_upheld", "appeal_denied"}
+    return (
+        appeal.follow_up_date is not None
+        and appeal.follow_up_date < today
+        and appeal.status not in terminal
+    )
 
 
 def _get_approval_blockers(resolution_plan):
@@ -148,6 +184,11 @@ def create_appeal(
     )
 
     db.add(appeal)
+    db.flush()
+    _record_appeal_event(
+        db, appeal, "created", None, "draft",
+        actor="system", note="Appeal draft created."
+    )
     db.commit()
     db.refresh(appeal)
 
@@ -202,7 +243,28 @@ def get_appeal(
         "submitted_by": appeal.submitted_by,
         "submission_method": appeal.submission_method,
         "submission_reference": appeal.submission_reference,
-        "submitted_at": appeal.submitted_at
+        "submitted_at": appeal.submitted_at,
+        "follow_up_date": appeal.follow_up_date,
+        "follow_up_by": appeal.follow_up_by,
+        "follow_up_note": appeal.follow_up_note,
+        "payer_response": appeal.payer_response,
+        "payer_response_by": appeal.payer_response_by,
+        "payer_response_date": appeal.payer_response_date,
+        "history": [
+            {
+                "id": event.id,
+                "event_type": event.event_type,
+                "old_status": event.old_status,
+                "new_status": event.new_status,
+                "actor": event.actor,
+                "note": event.note,
+                "created_at": event.created_at,
+            }
+            for event in db.query(AppealStatusHistory)
+                .filter(AppealStatusHistory.appeal_id == appeal.id)
+                .order_by(AppealStatusHistory.created_at.asc(),
+                          AppealStatusHistory.id.asc()).all()
+        ]
     }
 
 
@@ -303,10 +365,15 @@ def approve_appeal(
             detail="At least one evidence reference is required."
         )
 
+    old_status = appeal.status
     appeal.status = "approved"
     appeal.reviewed_by = request.reviewer
     appeal.review_note = request.review_note
     appeal.reviewed_at = datetime.now(timezone.utc)
+    _record_appeal_event(
+        db, appeal, "status_changed", old_status, appeal.status,
+        request.reviewer, request.review_note
+    )
 
     db.commit()
 
@@ -338,10 +405,15 @@ def reject_appeal(
             detail="Only draft appeals can be rejected."
         )
 
+    old_status = appeal.status
     appeal.status = "rejected"
     appeal.reviewed_by = request.reviewer
     appeal.review_note = request.reason
     appeal.reviewed_at = datetime.now(timezone.utc)
+    _record_appeal_event(
+        db, appeal, "status_changed", old_status, appeal.status,
+        request.reviewer, request.reason
+    )
 
     db.commit()
 
@@ -372,11 +444,16 @@ def record_submission(
             detail="Only approved appeals can have a submission recorded."
         )
 
+    old_status = appeal.status
     appeal.status = "submitted_user_reported"
     appeal.submitted_by = request.submitted_by
     appeal.submission_method = request.submission_method
     appeal.submission_reference = request.submission_reference
     appeal.submitted_at = datetime.now(timezone.utc)
+    _record_appeal_event(
+        db, appeal, "status_changed", old_status, appeal.status,
+        request.submitted_by, request.submission_reference
+    )
 
     db.commit()
 
@@ -386,4 +463,122 @@ def record_submission(
         "status": appeal.status,
         "submission_reference": appeal.submission_reference,
         "independently_verified": False
+    }
+
+
+@router.post("/{appeal_id}/follow-up")
+def schedule_follow_up(
+    appeal_id: int,
+    request: FollowUpRequest,
+    db: Session = Depends(get_db)
+):
+    appeal = db.query(Appeal).filter(Appeal.id == appeal_id).first()
+    if not appeal:
+        raise HTTPException(status_code=404, detail="Appeal not found.")
+
+    if appeal.status not in {
+        "approved", "submitted_user_reported", "under_review",
+        "payer_response_received"
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="Follow-ups can only be scheduled for approved or submitted appeals."
+        )
+
+    if request.follow_up_date < date.today():
+        raise HTTPException(
+            status_code=422,
+            detail="Follow-up date cannot be in the past."
+        )
+
+    appeal.follow_up_date = request.follow_up_date
+    appeal.follow_up_by = request.scheduled_by
+    appeal.follow_up_note = request.note
+
+    _record_appeal_event(
+        db, appeal, "follow_up_scheduled",
+        appeal.status, appeal.status,
+        request.scheduled_by, request.note
+    )
+    db.commit()
+
+    return {
+        "message": "Follow-up scheduled.",
+        "appeal_id": appeal.id,
+        "follow_up_date": appeal.follow_up_date,
+    }
+
+
+@router.post("/{appeal_id}/payer-response")
+def record_payer_response(
+    appeal_id: int,
+    request: PayerResponseRequest,
+    db: Session = Depends(get_db)
+):
+    appeal = db.query(Appeal).filter(Appeal.id == appeal_id).first()
+    if not appeal:
+        raise HTTPException(status_code=404, detail="Appeal not found.")
+
+    if appeal.status not in {
+        "submitted_user_reported", "under_review",
+        "payer_response_received"
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="A payer response can only be recorded after submission."
+        )
+
+    if not request.response.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="Payer response cannot be empty."
+        )
+
+    old_status = appeal.status
+    appeal.payer_response = request.response
+    appeal.payer_response_by = request.recorded_by
+    appeal.payer_response_date = request.response_date
+    appeal.status = "payer_response_received"
+
+    _record_appeal_event(
+        db, appeal, "payer_response_recorded",
+        old_status, appeal.status,
+        request.recorded_by, request.response
+    )
+    db.commit()
+
+    return {
+        "message": "Payer response recorded.",
+        "appeal_id": appeal.id,
+        "status": appeal.status,
+        "independently_verified": False,
+    }
+
+
+@router.get("/tracking/overdue")
+def get_overdue_appeals(db: Session = Depends(get_db)):
+    appeals = db.query(Appeal).filter(
+        Appeal.follow_up_date.isnot(None),
+        Appeal.follow_up_date < date.today(),
+        Appeal.status.notin_([
+            "rejected", "closed", "appeal_upheld", "appeal_denied"
+        ])
+    ).order_by(Appeal.follow_up_date.asc()).all()
+
+    return {
+        "count": len(appeals),
+        "as_of": date.today(),
+        "appeals": [
+            {
+                "appeal_id": appeal.id,
+                "claim_id": appeal.claim_id,
+                "status": appeal.status,
+                "filing_deadline": appeal.filing_deadline,
+                "follow_up_date": appeal.follow_up_date,
+                "follow_up_by": appeal.follow_up_by,
+                "follow_up_note": appeal.follow_up_note,
+                "days_overdue": (date.today() - appeal.follow_up_date).days,
+            }
+            for appeal in appeals
+        ],
     }
