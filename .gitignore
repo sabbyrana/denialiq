@@ -1,0 +1,60 @@
+﻿# Environment variables and secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Databases and local data
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Next.js / Node
+node_modules/
+.next/
+out/
+dist/
+
+# Uploaded documents and backups
+backend/uploads/
+backups/
+**/backups/
+
+# Logs and archives
+*.log
+*.zip
+
+# Editor / operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local backups
+*.bak
+*.backup
+*.backup-*
+*.before-*
+*.pre-link-backup
+
+# Temporary source inspection files
+claims-page-*.txt
+claims-page-parts/
+module1-current-source.txt
+
+# Local PDFs and test documents
+backend/*.pdf
+
+# PDF documents
+*.pdf
+
+*.pdf
